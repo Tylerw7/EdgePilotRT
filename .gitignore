@@ -67,3 +67,7 @@ vcpkg_installed/
 Testing/
 .cache/
 build/
+
+# Webots per-user files
+simulator/worlds/.*.wbproj
+simulator/worlds/.*.jpg
