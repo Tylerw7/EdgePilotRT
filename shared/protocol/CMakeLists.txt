@@ -1,0 +1,2 @@
+add_library(edgepilot_protocol INTERFACE)
+target_include_directories(edgepilot_protocol INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
