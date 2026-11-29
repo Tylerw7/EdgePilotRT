@@ -4,12 +4,13 @@ EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/project
 EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackgroundLight.proto"
 EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/floors/protos/RectangleArena.proto"
 EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/robots/gctronic/e-puck/protos/E-puck.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/factory/containers/protos/WoodenBox.proto"
 
 WorldInfo {
 }
 Viewpoint {
-  orientation -0.15644984404961623 0.3115405756778411 0.9372651257798776 0.9837607061810462
-  position -0.8184997952891501 -1.0407333355321016 0.5512669264521463
+  orientation -0.28612763729292257 0.4178770337727522 0.8622701199870351 1.3422596992845108
+  position -0.5104208705437636 -1.202525969615666 1.0236628493706998
 }
 TexturedBackground {
 }
@@ -19,4 +20,19 @@ RectangleArena {
   floorSize 3 3
 }
 E-puck {
+  controller "epuck_drive"
+}
+WoodenBox {
+  translation -0.68 0 0.3
+  name "wooden box(1)"
+  size 0.3 0.3 0.6
+}
+WoodenBox {
+  translation 0 -0.7 0.1
+  name "wooden box(2)"
+  size 0.2 0.2 0.2
+}
+WoodenBox {
+  translation 1 0.5 0.15
+  size 0.3 0.3 0.3
 }
