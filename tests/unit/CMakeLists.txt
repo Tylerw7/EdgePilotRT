@@ -1,0 +1,3 @@
+add_executable(test_ai_worker test_ai_worker.cpp)
+target_link_libraries(test_ai_worker PRIVATE edgepilot_ai_core)
+add_test(NAME ai_worker COMMAND test_ai_worker)
