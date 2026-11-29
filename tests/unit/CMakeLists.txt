@@ -9,3 +9,7 @@ if(TARGET edgepilot_ai_core)
   target_link_libraries(test_ai_worker PRIVATE edgepilot_ai_core)
   add_test(NAME ai_worker COMMAND test_ai_worker)
 endif()
+
+add_executable(test_sequence_filter test_sequence_filter.cpp)
+target_link_libraries(test_sequence_filter PRIVATE edgepilot_protocol)
+add_test(NAME sequence_filter COMMAND test_sequence_filter)

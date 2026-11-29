@@ -1,0 +1,5 @@
+find_package(Threads REQUIRED)
+add_library(edgepilot_comm STATIC src/command_receiver.cpp)
+target_include_directories(edgepilot_comm PUBLIC include)
+target_link_libraries(edgepilot_comm PUBLIC edgepilot_protocol edgepilot_net Threads::Threads)
+target_compile_options(edgepilot_comm PRIVATE -Wall -Wextra)

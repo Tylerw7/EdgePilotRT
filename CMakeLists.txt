@@ -6,11 +6,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 enable_testing()
 
-# Code shared by both sides (message formats, protocol version).
+# Shared by both sides.
 add_subdirectory(shared/protocol)
+add_subdirectory(shared/net)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
   message(STATUS "EdgePilot RT: building QNX target components")
+  add_subdirectory(qnx/communication)
   add_subdirectory(qnx/controller)
 else()
   message(STATUS "EdgePilot RT: building host components")
