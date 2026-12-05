@@ -29,9 +29,10 @@ public:
 
     bool open();
     bool bind_any(std::uint16_t port);           // listen on all interfaces
-    bool set_receive_timeout_ms(int ms);
+    bool set_receive_timeout_ms(int ms);         // receive() waits at most this long
+    bool set_nonblocking();                      // receive() never waits at all
 
-    // Returns bytes received, 0 on timeout, -1 on error.
+    // Returns bytes received, 0 on timeout / nothing waiting, -1 on error.
     long receive(std::uint8_t* buffer, std::size_t capacity, Endpoint& from);
 
     // Non-blocking send. Returns true if the whole datagram was handed to the OS.

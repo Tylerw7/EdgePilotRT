@@ -1,6 +1,7 @@
 #include "edgepilot/udp_socket.hpp"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -49,12 +50,17 @@ bool UdpSocket::set_receive_timeout_ms(int ms) {
     return ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) == 0;
 }
 
+bool UdpSocket::set_nonblocking() {
+    const int flags = ::fcntl(fd_, F_GETFL, 0);
+    return flags >= 0 && ::fcntl(fd_, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+
 long UdpSocket::receive(std::uint8_t* buffer, std::size_t capacity, Endpoint& from) {
     sockaddr_in src{};
     socklen_t src_len = sizeof src;
     const ssize_t n = ::recvfrom(fd_, buffer, capacity, 0, reinterpret_cast<sockaddr*>(&src), &src_len);
     if (n < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;  // timeout
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;  // nothing / timeout
         return -1;
     }
     from.addr = src;
