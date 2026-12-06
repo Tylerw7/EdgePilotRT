@@ -13,3 +13,11 @@ endif()
 add_executable(test_sequence_filter test_sequence_filter.cpp)
 target_link_libraries(test_sequence_filter PRIVATE edgepilot_protocol)
 add_test(NAME sequence_filter COMMAND test_sequence_filter)
+
+add_executable(test_triple_buffer test_triple_buffer.cpp)
+target_link_libraries(test_triple_buffer PRIVATE edgepilot_rt)
+add_test(NAME triple_buffer COMMAND test_triple_buffer)
+
+add_executable(test_spsc_ring test_spsc_ring.cpp)
+target_link_libraries(test_spsc_ring PRIVATE edgepilot_rt)
+add_test(NAME spsc_ring COMMAND test_spsc_ring)
