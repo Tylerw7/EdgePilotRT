@@ -6,6 +6,8 @@
 #include <time.h>
 
 #include <cerrno>
+#include <cstdio>
+#include <cstring>
 
 namespace edgepilot::rt {
 
@@ -46,6 +48,20 @@ const char* policy_name(int policy) {
     if (policy == SCHED_RR) return "SCHED_RR";
     if (policy == SCHED_OTHER) return "SCHED_OTHER";
     return "other";
+}
+
+bool configure_current_thread(const char* name, int fifo_priority) {
+    const int err = fifo_priority > 0 ? set_current_thread_fifo(fifo_priority) : 0;
+    const SchedInfo applied = current_thread_sched();
+    if (err != 0) {
+        std::fprintf(stderr, "[sched] %-9s requested SCHED_FIFO %d FAILED (%s); running as %s %d\n", name,
+                     fifo_priority, std::strerror(err), policy_name(applied.policy), applied.priority);
+        return false;
+    }
+    std::printf("[sched] %-9s %s priority %d%s\n", name, policy_name(applied.policy), applied.priority,
+                fifo_priority > 0 ? "" : " (OS default)");
+    std::fflush(stdout);
+    return true;
 }
 
 int lock_all_memory() {

@@ -1,46 +1,47 @@
-// EdgePilot RT - QNX controller (Phase 4: communication).
-// Receives AI commands over UDP, applies a freshness check, computes wheel
-// speeds and sends MotorCommands back to the sender every 10 ms.
+// EdgePilot RT - QNX controller (Phase 5: real-time).
 //
-// Not yet real-time: Phase 5 adds SCHED_FIFO priorities, timing measurements
-// and moves logging/transmission out of the control loop.
+// Threads (highest priority first):
+//   control   SCHED_FIFO P      periodic 100 Hz loop (control_loop.cpp)
+//   receive   SCHED_FIFO P-20   UDP AICommands -> mailbox
+//   transmit  SCHED_FIFO P-25   outputs -> UDP MotorCommands
+//   telemetry OS default        statistics, printing, CSV
+// With --rt-priority 0 every thread keeps the OS default (baseline).
 
 #include <sys/utsname.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <string>
 #include <string_view>
 #include <thread>
 
 #include "command_mailbox.hpp"
 #include "command_receiver.hpp"
-#include "edgepilot/messages.hpp"
+#include "control_loop.hpp"
+#include "cycle_sample.hpp"
 #include "edgepilot/protocol_version.hpp"
 #include "edgepilot/udp_socket.hpp"
-#include "edgepilot/wire.hpp"
-
-using namespace std::chrono_literals;
-using edgepilot::AICommand;
-using edgepilot::ControllerMode;
-using edgepilot::MotorCommand;
+#include "motor_transmitter.hpp"
+#include "rt_scheduling.hpp"
+#include "telemetry.hpp"
 
 namespace {
 
 volatile std::sig_atomic_t g_stop_requested = 0;
 void on_signal(int) { g_stop_requested = 1; }
 
-// e-puck geometry, used to turn (linear, angular) velocity into wheel speeds.
-constexpr double kWheelRadius = 0.0205;  // m
-constexpr double kAxleLength = 0.052;    // m
-constexpr double kMaxWheelSpeed = 6.28;  // rad/s
-
 struct Options {
     std::uint16_t port = 5600;
     int duration_s = 0;    // 0 = until Ctrl+C
     int timeout_ms = 250;  // command older than this -> FALLBACK
+    int rt_priority = 50;  // control thread SCHED_FIFO priority; 0 = OS default for all threads
+    std::string csv_path;  // optional per-cycle CSV
 };
 
 bool parse_args(int argc, char** argv, Options& opt) {
@@ -52,42 +53,22 @@ bool parse_args(int argc, char** argv, Options& opt) {
             opt.duration_s = std::atoi(argv[++i]);
         } else if (arg == "--timeout-ms" && i + 1 < argc) {
             opt.timeout_ms = std::atoi(argv[++i]);
+        } else if (arg == "--rt-priority" && i + 1 < argc) {
+            opt.rt_priority = std::atoi(argv[++i]);
+        } else if (arg == "--csv" && i + 1 < argc) {
+            opt.csv_path = argv[++i];
         } else {
-            std::fprintf(stderr, "Usage: edgepilot_controller [--port N] [--duration S] [--timeout-ms MS]\n");
+            std::fprintf(stderr,
+                         "Usage: edgepilot_controller [--port N] [--duration S] [--timeout-ms MS]\n"
+                         "                            [--rt-priority P (0 = OS default)] [--csv FILE]\n");
             return false;
         }
     }
     return true;
 }
 
-const char* mode_name(ControllerMode mode) {
-    switch (mode) {
-        case ControllerMode::Startup:  return "STARTUP";
-        case ControllerMode::Normal:   return "NORMAL";
-        case ControllerMode::Degraded: return "DEGRADED";
-        case ControllerMode::Fallback: return "FALLBACK";
-        case ControllerMode::Fault:    return "FAULT";
-        case ControllerMode::Recovery: return "RECOVERY";
-    }
-    return "?";
-}
-
-// Differential-drive inverse kinematics: body velocity -> wheel speeds.
-MotorCommand compute_motor_command(const AICommand& cmd, std::uint32_t sequence, ControllerMode mode) {
-    MotorCommand out;
-    out.sequence = sequence;
-    out.mode = mode;
-    if (mode == ControllerMode::Normal && cmd.mode == edgepilot::CommandMode::Drive) {
-        const double left = (cmd.linear_velocity - cmd.angular_velocity * kAxleLength / 2.0) / kWheelRadius;
-        const double right = (cmd.linear_velocity + cmd.angular_velocity * kAxleLength / 2.0) / kWheelRadius;
-        out.left_wheel_velocity = std::clamp(left, -kMaxWheelSpeed, kMaxWheelSpeed);
-        out.right_wheel_velocity = std::clamp(right, -kMaxWheelSpeed, kMaxWheelSpeed);
-    }
-    // Any other mode: wheels stay at 0 (safe stop).
-    return out;
-}
-
-unsigned long long u(std::uint64_t v) { return static_cast<unsigned long long>(v); }
+// Keeps the priority order control > receive > transmit, or 0 (OS default) in baseline mode.
+int below(int base, int offset) { return base > 0 ? std::max(1, base - offset) : 0; }
 
 }  // namespace
 
@@ -99,9 +80,12 @@ int main(int argc, char** argv) {
 
     utsname info{};
     uname(&info);
-    std::printf("EdgePilot RT controller (protocol v%d) on %s %s (%s)\n",
-                edgepilot::kProtocolVersion, info.sysname, info.release, info.machine);
-    std::printf("listening on UDP %u, command timeout %d ms\n", opt.port, opt.timeout_ms);
+    std::printf("EdgePilot RT controller (protocol v%d) on %s %s (%s)\n", edgepilot::kProtocolVersion,
+                info.sysname, info.release, info.machine);
+    std::printf("UDP port %u | period 10 ms | command timeout %d ms | scheduling: %s\n", opt.port, opt.timeout_ms,
+                opt.rt_priority > 0 ? "real-time (SCHED_FIFO)" : "BASELINE (OS default)");
+    const int mem_err = edgepilot::rt::lock_all_memory();
+    std::printf("mlockall: %s\n", mem_err == 0 ? "ok" : std::strerror(mem_err));
     std::fflush(stdout);
 
     edgepilot::net::UdpSocket socket;
@@ -110,72 +94,45 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // Everything the loop touches is created here, before the loop starts.
     edgepilot::CommandMailbox mailbox;
-    edgepilot::CommandReceiver receiver(socket, mailbox, std::chrono::milliseconds(opt.timeout_ms));
+    edgepilot::OutputBuffer outputs;
+    auto samples = std::make_unique<edgepilot::SampleRing>();  // large: lives on the heap
+    std::atomic<bool> stop{false};
+
+    edgepilot::ControlConfig control_cfg;
+    control_cfg.command_timeout_ns = static_cast<std::int64_t>(opt.timeout_ms) * 1'000'000;
+    control_cfg.fifo_priority = opt.rt_priority;
+
+    edgepilot::CommandReceiver receiver(socket, mailbox, control_cfg.command_timeout_ns, below(opt.rt_priority, 20));
+    edgepilot::MotorTransmitter transmitter(socket, outputs, control_cfg.period_ns, below(opt.rt_priority, 25));
+
+    edgepilot::TelemetryConfig telemetry_cfg;
+    telemetry_cfg.period_ns = control_cfg.period_ns;
+    telemetry_cfg.csv_path = opt.csv_path;
+    edgepilot::Telemetry telemetry(telemetry_cfg, *samples, receiver, transmitter);
+
+    edgepilot::ControlLoop loop(control_cfg, mailbox, outputs, *samples, stop);
+
     receiver.start();
+    transmitter.start();
+    telemetry.start();
+    std::thread control_thread(&edgepilot::ControlLoop::run, &loop);
 
-    using Clock = edgepilot::MonoClock;
-    constexpr auto kPeriod = 10ms;  // 100 Hz target
-    const auto start = Clock::now();
-    auto next_cycle = start;
-    auto last_report = start;
-
-    ControllerMode mode = ControllerMode::Startup;
-    std::uint32_t motor_sequence = 0;
-    std::uint64_t cycles = 0, sent = 0;
-    std::uint8_t out[edgepilot::wire::kMaxMessageSize];
-
+    // The main thread only waits for Ctrl+C or the duration to pass.
+    const auto start = std::chrono::steady_clock::now();
     while (!g_stop_requested) {
-        // Absolute deadlines: each cycle is scheduled from the previous
-        // deadline, not from "now", so small delays don't accumulate (drift).
-        next_cycle += kPeriod;
-        const auto now = Clock::now();
-        if (opt.duration_s > 0 && now - start >= std::chrono::seconds(opt.duration_s)) break;
-
-        // 1. Read the latest command and judge its freshness (QNX clock only).
-        const edgepilot::ReceivedCommand latest = mailbox.latest();
-        const auto age = now - latest.received_at;
-        const bool fresh = latest.valid && age <= std::chrono::milliseconds(opt.timeout_ms);
-        const ControllerMode new_mode =
-            fresh ? ControllerMode::Normal : (latest.valid ? ControllerMode::Fallback : ControllerMode::Startup);
-
-        if (new_mode != mode) {
-            std::printf("mode %s -> %s (command age %lld ms)\n", mode_name(mode), mode_name(new_mode),
-                        latest.valid ? static_cast<long long>(
-                                           std::chrono::duration_cast<std::chrono::milliseconds>(age).count())
-                                     : -1LL);
-            std::fflush(stdout);
-            mode = new_mode;
+        if (opt.duration_s > 0 && std::chrono::steady_clock::now() - start >= std::chrono::seconds(opt.duration_s)) {
+            break;
         }
-
-        // 2. Compute outputs and send them to whoever sent the last valid command.
-        const MotorCommand motor = compute_motor_command(latest.command, ++motor_sequence, mode);
-        const edgepilot::net::Endpoint peer = receiver.peer();
-        if (peer.valid) {
-            const std::size_t n = edgepilot::wire::encode(motor, out, sizeof out);
-            if (socket.send_to(out, n, peer)) ++sent;
-        }
-        ++cycles;
-
-        // 3. Once-per-second status (moves to a logging thread in Phase 5).
-        if (now - last_report >= 1s) {
-            last_report = now;
-            const auto s = receiver.stats();
-            std::printf("[%3llds] mode=%-8s cycles=%llu accepted=%llu bad=%llu old=%llu resync=%llu sent=%llu peer=%s\n",
-                        static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(now - start).count()),
-                        mode_name(mode), u(cycles), u(s.accepted), u(s.rejected_invalid), u(s.rejected_old),
-                        u(s.resyncs), u(sent), peer.valid ? peer.to_string().c_str() : "none");
-            std::fflush(stdout);
-        }
-
-        std::this_thread::sleep_until(next_cycle);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
+    // Orderly shutdown: control loop first, then I/O threads, then the summary.
+    stop = true;
+    control_thread.join();
+    transmitter.stop();
     receiver.stop();
-    const auto s = receiver.stats();
-    std::printf("\n--- summary ---\ncycles=%llu accepted=%llu rejected_invalid=%llu rejected_old=%llu resyncs=%llu "
-                "socket_errors=%llu motor_sent=%llu\n",
-                u(cycles), u(s.accepted), u(s.rejected_invalid), u(s.rejected_old), u(s.resyncs),
-                u(s.socket_errors), u(sent));
+    telemetry.stop();
     return 0;
 }

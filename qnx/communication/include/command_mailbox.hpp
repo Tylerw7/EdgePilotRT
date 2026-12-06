@@ -1,39 +1,30 @@
 #pragma once
 
-#include <chrono>
-#include <mutex>
+#include <cstdint>
 
 #include "edgepilot/messages.hpp"
+#include "edgepilot/triple_buffer.hpp"
+#include "edgepilot/udp_socket.hpp"
 
 namespace edgepilot {
 
-// steady_clock is monotonic (on QNX it maps to CLOCK_MONOTONIC): it never
-// jumps when the wall-clock time changes, so durations are always valid.
-using MonoClock = std::chrono::steady_clock;
-
 struct ReceivedCommand {
     AICommand command;
-    MonoClock::time_point received_at{};  // local QNX time, never the sender's clock
+    std::int64_t received_at_ns = 0;  // QNX CLOCK_MONOTONIC time of arrival (never the sender's clock)
+    net::Endpoint sender;             // where motor commands should be sent
     bool valid = false;
 };
 
-// Latest-value mailbox shared by the receive thread (writer) and the control
-// loop (reader). The lock is held only long enough to copy one small struct,
-// so any wait is short and bounded. Phase 5 revisits this for real-time use.
+// Latest-command hand-over: receive thread (the single writer) -> control loop
+// (the single reader). Wait-free on both sides, so the control loop can never
+// be held up by the receive thread (no priority inversion).
 class CommandMailbox {
 public:
-    void publish(const ReceivedCommand& rc) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        latest_ = rc;
-    }
-    ReceivedCommand latest() const {
-        std::lock_guard<std::mutex> lock(mutex_);
-        return latest_;
-    }
+    void publish(const ReceivedCommand& rc) { buffer_.write(rc); }
+    bool latest(ReceivedCommand& out) { return buffer_.read(out); }  // control thread only
 
 private:
-    mutable std::mutex mutex_;
-    ReceivedCommand latest_;
+    rt::TripleBuffer<ReceivedCommand> buffer_;
 };
 
 }  // namespace edgepilot

@@ -24,6 +24,10 @@ struct SchedInfo {
 SchedInfo current_thread_sched();  // what the OS actually applied
 const char* policy_name(int policy);
 
+// Applies SCHED_FIFO `fifo_priority` to the calling thread (0 = keep the OS
+// default) and prints what was ACTUALLY applied. Returns false on failure.
+bool configure_current_thread(const char* name, int fifo_priority);
+
 // Lock all current and future memory into RAM so the loop never waits on a
 // page fault. Returns 0 on success, otherwise an errno value.
 int lock_all_memory();

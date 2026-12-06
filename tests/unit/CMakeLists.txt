@@ -21,3 +21,10 @@ add_test(NAME triple_buffer COMMAND test_triple_buffer)
 add_executable(test_spsc_ring test_spsc_ring.cpp)
 target_link_libraries(test_spsc_ring PRIVATE edgepilot_rt)
 add_test(NAME spsc_ring COMMAND test_spsc_ring)
+
+# Controller logic tests only exist in the QNX build.
+if(TARGET edgepilot_control)
+  add_executable(test_motor_math test_motor_math.cpp)
+  target_link_libraries(test_motor_math PRIVATE edgepilot_control)
+  add_test(NAME motor_math COMMAND test_motor_math)
+endif()

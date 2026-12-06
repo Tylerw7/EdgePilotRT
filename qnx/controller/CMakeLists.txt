@@ -1,3 +1,8 @@
+add_library(edgepilot_control STATIC src/control_loop.cpp)
+target_include_directories(edgepilot_control PUBLIC include)
+target_link_libraries(edgepilot_control PUBLIC edgepilot_comm edgepilot_telemetry edgepilot_sched)
+target_compile_options(edgepilot_control PRIVATE -Wall -Wextra)
+
 add_executable(edgepilot_controller src/main.cpp)
-target_link_libraries(edgepilot_controller PRIVATE edgepilot_comm)
+target_link_libraries(edgepilot_controller PRIVATE edgepilot_control)
 target_compile_options(edgepilot_controller PRIVATE -Wall -Wextra)

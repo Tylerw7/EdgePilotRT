@@ -2,39 +2,37 @@
 
 #include "edgepilot/sequence_filter.hpp"
 #include "edgepilot/wire.hpp"
+#include "rt_scheduling.hpp"
 
 namespace edgepilot {
 
-CommandReceiver::CommandReceiver(net::UdpSocket& socket, CommandMailbox& mailbox,
-                                 std::chrono::milliseconds stale_after)
-    : socket_(socket), mailbox_(mailbox), stale_after_(stale_after) {}
+CommandReceiver::CommandReceiver(net::UdpSocket& socket, CommandMailbox& mailbox, std::int64_t stale_after_ns,
+                                 int fifo_priority)
+    : socket_(socket), mailbox_(mailbox), stale_after_ns_(stale_after_ns), fifo_priority_(fifo_priority) {}
 
 CommandReceiver::~CommandReceiver() { stop(); }
 
 void CommandReceiver::start() {
-    if (running_.exchange(true)) return;  // already running
+    if (running_.exchange(true)) return;
     thread_ = std::thread(&CommandReceiver::run, this);
 }
 
 void CommandReceiver::stop() {
     running_ = false;
-    if (thread_.joinable()) thread_.join();  // returns within one receive timeout
-}
-
-net::Endpoint CommandReceiver::peer() const {
-    std::lock_guard<std::mutex> lock(peer_mutex_);
-    return peer_;
+    if (thread_.joinable()) thread_.join();
 }
 
 CommandReceiver::Stats CommandReceiver::stats() const {
-    return {accepted_.load(), rejected_invalid_.load(), rejected_old_.load(),
-            resyncs_.load(), socket_errors_.load()};
+    return {accepted_.load(), rejected_invalid_.load(), rejected_old_.load(), resyncs_.load(),
+            socket_errors_.load()};
 }
 
 void CommandReceiver::run() {
+    rt::configure_current_thread("receive", fifo_priority_);
+
     std::uint8_t buffer[wire::kMaxMessageSize];
     SequenceFilter filter;
-    MonoClock::time_point last_accept{};
+    std::int64_t last_accept_ns = 0;
     bool any_accepted = false;
 
     while (running_) {
@@ -52,8 +50,8 @@ void CommandReceiver::run() {
             continue;
         }
 
-        const auto now = MonoClock::now();
-        const bool stale = !any_accepted || (now - last_accept) > stale_after_;
+        const std::int64_t now = rt::now_ns();
+        const bool stale = !any_accepted || (now - last_accept_ns) > stale_after_ns_;
         const auto verdict = filter.check(cmd.sequence, stale);
         if (verdict == SequenceFilter::Verdict::Reject) {
             ++rejected_old_;
@@ -62,13 +60,9 @@ void CommandReceiver::run() {
         if (verdict == SequenceFilter::Verdict::Resync) ++resyncs_;
 
         any_accepted = true;
-        last_accept = now;
+        last_accept_ns = now;
         ++accepted_;
-        {
-            std::lock_guard<std::mutex> lock(peer_mutex_);
-            peer_ = from;
-        }
-        mailbox_.publish(ReceivedCommand{cmd, now, true});
+        mailbox_.publish(ReceivedCommand{cmd, now, from, true});
     }
 }
 

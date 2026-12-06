@@ -1,0 +1,4 @@
+add_library(edgepilot_telemetry STATIC src/telemetry.cpp)
+target_include_directories(edgepilot_telemetry PUBLIC include)
+target_link_libraries(edgepilot_telemetry PUBLIC edgepilot_comm edgepilot_sched edgepilot_rt)
+target_compile_options(edgepilot_telemetry PRIVATE -Wall -Wextra)
