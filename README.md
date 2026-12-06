@@ -24,10 +24,10 @@ prototype, not a certified safety system.
 
 - [x] Phase 0: QNX SDP 8.0 environment verified
 - [x] Phase 1: Project foundation (CMake cross-compile, starter components)
-- [ ] Phase 2: Webots robot simulation
-- [ ] Phase 3: AI worker
-- [ ] Phase 4: Communication protocol
-- [ ] Phase 5: QNX real-time controller
+- [x] Phase 2: Webots robot simulation
+- [x] Phase 3: AI worker
+- [x] Phase 4: Communication protocol
+- [x] Phase 5: QNX real-time controller (see docs/real-time-design.md, docs/benchmark-results.md)
 - [ ] Phase 6: Watchdog and fallback
 - [ ] Phase 7–10: Integration, dashboard, benchmarks, submission
 
