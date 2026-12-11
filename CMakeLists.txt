@@ -22,6 +22,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
 else()
   message(STATUS "EdgePilot RT: building host components")
   add_subdirectory(host/ai_worker)
+  add_subdirectory(host/webots_bridge)
 endif()
 
 add_subdirectory(tests/unit)

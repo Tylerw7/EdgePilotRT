@@ -11,13 +11,19 @@ namespace edgepilot {
 struct ReceivedCommand {
     AICommand command;
     std::int64_t received_at_ns = 0;  // QNX CLOCK_MONOTONIC time of arrival (never the sender's clock)
-    net::Endpoint sender;             // where motor commands should be sent
+    net::Endpoint sender;             // the AI worker
     bool valid = false;
 };
 
-// Latest-command hand-over: receive thread (the single writer) -> control loop
-// (the single reader). Wait-free on both sides, so the control loop can never
-// be held up by the receive thread (no priority inversion).
+struct ReceivedState {
+    RobotState state;
+    std::int64_t received_at_ns = 0;
+    net::Endpoint sender;  // the Webots bridge: motor commands go here
+    bool valid = false;
+};
+
+// Latest-value hand-overs: receive thread (single writer) -> control loop
+// (single reader). Wait-free on both sides (no priority inversion).
 class CommandMailbox {
 public:
     void publish(const ReceivedCommand& rc) { buffer_.write(rc); }
@@ -25,6 +31,15 @@ public:
 
 private:
     rt::TripleBuffer<ReceivedCommand> buffer_;
+};
+
+class StateMailbox {
+public:
+    void publish(const ReceivedState& rs) { buffer_.write(rs); }
+    bool latest(ReceivedState& out) { return buffer_.read(out); }  // control thread only
+
+private:
+    rt::TripleBuffer<ReceivedState> buffer_;
 };
 
 }  // namespace edgepilot

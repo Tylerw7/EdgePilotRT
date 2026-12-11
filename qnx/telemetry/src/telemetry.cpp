@@ -152,13 +152,13 @@ void Telemetry::print_window(std::int64_t at_ns) {
         std::snprintf(age, sizeof age, "%.0f ms", ms(w.last_age));
     }
     std::printf("[%3llds] %-8s int=%.3f ms jit=%+.3f/%+.3f ms wake_max=%.3f ms exec avg=%.1f max=%.1f us "
-                "miss=%llu age=%s | rx ok=%llu bad=%llu old=%llu | tx=%llu drop=%llu\n",
+                "miss=%llu age=%s | rx ok=%llu bad=%llu old=%llu state=%llu | tx=%llu drop=%llu\n",
                 ll(at_ns / kNsPerSec + 1), mode_name(w.mode),
                 w.intervals ? ms(w.interval_sum / static_cast<std::int64_t>(w.intervals)) : 0.0,
                 w.intervals ? ms(w.jitter_min) : 0.0, w.intervals ? ms(w.jitter_max) : 0.0, ms(w.wake_max),
                 w.cycles ? us(w.exec_sum / static_cast<std::int64_t>(w.cycles)) : 0.0, us(w.exec_max),
                 u(w.misses), age, u(rx.accepted), u(rx.rejected_invalid), u(rx.rejected_old),
-                u(transmitter_.sent()), u(ring_.dropped()));
+                u(rx.states), u(transmitter_.sent()), u(ring_.dropped()));
     std::fflush(stdout);
 }
 
@@ -207,9 +207,9 @@ void Telemetry::print_summary() {
                 "  (%llu transitions)\n",
                 mode_cycles[0] * sec, mode_cycles[1] * sec, mode_cycles[2] * sec, mode_cycles[5] * sec,
                 mode_cycles[3] * sec, mode_cycles[4] * sec, u(transitions));
-    std::printf("network: rx accepted=%llu bad=%llu old=%llu resyncs=%llu errors=%llu | tx sent=%llu failures=%llu\n",
+    std::printf("network: rx accepted=%llu bad=%llu old=%llu resyncs=%llu errors=%llu states=%llu | tx sent=%llu failures=%llu\n",
                 u(rx.accepted), u(rx.rejected_invalid), u(rx.rejected_old), u(rx.resyncs), u(rx.socket_errors),
-                u(transmitter_.sent()), u(transmitter_.failures()));
+                u(rx.states), u(transmitter_.sent()), u(transmitter_.failures()));
     std::fflush(stdout);
 }
 

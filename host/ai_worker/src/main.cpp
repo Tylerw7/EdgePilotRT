@@ -47,16 +47,18 @@ struct Options {
     std::string target_ip; // empty = don't send
     std::uint16_t target_port = 5600;
     bool quiet = false;
+    std::uint16_t state_port = 0;  // 0 = use the built-in fake robot
 };
 
 void print_usage() {
     std::fprintf(stderr,
         "Usage: edgepilot_ai_worker [--profile fast|normal|slow|overloaded|unavailable]\n"
         "                           [--cpu] [--duration SECONDS] [--seed N]\n"
-        "                           [--target IP[:PORT]] [--quiet]\n"
+        "                           [--target IP[:PORT]] [--quiet] [--state-port N]\n"
         "  --cpu       burn CPU during processing instead of sleeping\n"
         "  --target    send commands to the QNX controller over UDP (default port 5600)\n"
-        "  --quiet     print one status line per second instead of every command\n");
+        "  --quiet     print one status line per second instead of every command\n"
+        "  --state-port  read RobotState from the Webots bridge on 127.0.0.1:N\n");
 }
 
 bool parse_target(std::string_view text, Options& opt) {
@@ -90,6 +92,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             if (!parse_target(argv[++i], opt)) return std::nullopt;
         } else if (arg == "--quiet") {
             opt.quiet = true;
+        } else if (arg == "--state-port" && i + 1 < argc) {
+            opt.state_port = static_cast<std::uint16_t>(std::atoi(argv[++i]));
         } else {
             return std::nullopt;
         }
@@ -135,6 +139,22 @@ void drain_replies(net::UdpSocket& socket, ReplyStats& stats) {
     }
 }
 
+// Reads every RobotState already waiting from the Webots bridge; keeps the newest.
+void drain_states(net::UdpSocket& socket, RobotState& latest, bool& have_state, std::uint64_t& count) {
+    std::uint8_t buffer[wire::kMaxMessageSize];
+    for (;;) {
+        net::Endpoint from;
+        const long n = socket.receive(buffer, sizeof buffer, from);
+        if (n <= 0) return;
+        RobotState state;
+        if (wire::decode(buffer, static_cast<std::size_t>(n), state) == wire::DecodeResult::Ok) {
+            latest = state;
+            have_state = true;
+            ++count;
+        }
+    }
+}
+
 // Stand-in for Webots: moves a point robot using the latest command.
 void advance_fake_robot(RobotState& state, const AICommand& cmd, double dt_s) {
     state.heading += cmd.angular_velocity * dt_s;
@@ -173,6 +193,20 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Optional robot-state input from the Webots bridge (localhost only).
+    net::UdpSocket state_socket;
+    const bool state_input = opt->state_port != 0;
+    if (state_input) {
+        if (!state_socket.open() || !state_socket.bind_to("127.0.0.1", opt->state_port) ||
+            !state_socket.set_nonblocking()) {
+            std::fprintf(stderr, "could not listen for robot state on 127.0.0.1:%u\n", opt->state_port);
+            return 1;
+        }
+    }
+    RobotState webots_state;
+    bool have_webots_state = false;
+    std::uint64_t states_received = 0;
+
     std::printf("EdgePilot RT AI worker (protocol v%d)\n", edgepilot::kProtocolVersion);
     std::printf("profile=%s  mode=%s  duration=%s  seed=%u  target=%s\n",
                 edgepilot::ai::profile_name(opt->profile), opt->burn_cpu ? "cpu" : "sleep",
@@ -199,11 +233,10 @@ int main(int argc, char** argv) {
     auto print_status = [&](Clock::time_point now) {
         if (!opt->quiet || now - last_status < 1s) return;
         last_status = now;
-        std::printf("[%3llds] commands=%lld last_took=%6.1f ms sent=%llu replies=%llu controller=%-8s wheels L=%5.2f R=%5.2f\n",
+        std::printf("[%3llds] commands=%lld last_took=%6.1f ms sent=%llu state=%s(%llu) pos=(%5.2f,%5.2f)\n",
                     static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(now - start).count()),
-                    count, last_took_ms, u(sent), u(replies.received),
-                    replies.have_last ? controller_mode_name(replies.last.mode) : "-",
-                    replies.last.left_wheel_velocity, replies.last.right_wheel_velocity);
+                    count, last_took_ms, u(sent), have_webots_state ? "webots" : "fake", u(states_received),
+                    state.x, state.y);
         std::fflush(stdout);
     };
 
@@ -212,7 +245,12 @@ int main(int argc, char** argv) {
         if (opt->duration_s > 0 && now - start >= std::chrono::seconds(opt->duration_s)) break;
 
         // 1. Read the latest robot state (fake robot for now) and any replies.
-        advance_fake_robot(state, last_command, std::chrono::duration<double>(now - previous).count());
+        if (state_input) drain_states(state_socket, webots_state, have_webots_state, states_received);
+        if (have_webots_state) {
+            state = webots_state;  // real robot pose from Webots
+        } else {
+            advance_fake_robot(state, last_command, std::chrono::duration<double>(now - previous).count());
+        }
         previous = now;
         if (networked) drain_replies(socket, replies);
 

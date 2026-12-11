@@ -96,6 +96,7 @@ int main(int argc, char** argv) {
 
     // Everything the loop touches is created here, before the loop starts.
     edgepilot::CommandMailbox mailbox;
+    edgepilot::StateMailbox robot_states;
     edgepilot::OutputBuffer outputs;
     auto samples = std::make_unique<edgepilot::SampleRing>();  // large: lives on the heap
     std::atomic<bool> stop{false};
@@ -104,7 +105,7 @@ int main(int argc, char** argv) {
     control_cfg.modes.stale_after_ns = static_cast<std::int64_t>(opt.timeout_ms) * 1'000'000;
     control_cfg.fifo_priority = opt.rt_priority;
 
-    edgepilot::CommandReceiver receiver(socket, mailbox, control_cfg.modes.stale_after_ns, below(opt.rt_priority, 20));
+    edgepilot::CommandReceiver receiver(socket, mailbox, robot_states, control_cfg.modes.stale_after_ns, below(opt.rt_priority, 20));
     edgepilot::MotorTransmitter transmitter(socket, outputs, control_cfg.period_ns, below(opt.rt_priority, 25));
 
     edgepilot::TelemetryConfig telemetry_cfg;
@@ -112,7 +113,7 @@ int main(int argc, char** argv) {
     telemetry_cfg.csv_path = opt.csv_path;
     edgepilot::Telemetry telemetry(telemetry_cfg, *samples, receiver, transmitter);
 
-    edgepilot::ControlLoop loop(control_cfg, mailbox, outputs, *samples, stop);
+    edgepilot::ControlLoop loop(control_cfg, mailbox, robot_states, outputs, *samples, stop);
 
     receiver.start();
     transmitter.start();

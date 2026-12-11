@@ -29,6 +29,7 @@ public:
 
     bool open();
     bool bind_any(std::uint16_t port);           // listen on all interfaces
+    bool bind_to(const std::string& ipv4, std::uint16_t port);  // listen on one address
     bool set_receive_timeout_ms(int ms);         // receive() waits at most this long
     bool set_nonblocking();                      // receive() never waits at all
 

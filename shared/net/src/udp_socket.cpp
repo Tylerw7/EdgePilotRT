@@ -43,6 +43,14 @@ bool UdpSocket::bind_any(std::uint16_t port) {
     return ::bind(fd_, reinterpret_cast<sockaddr*>(&local), sizeof local) == 0;
 }
 
+bool UdpSocket::bind_to(const std::string& ipv4, std::uint16_t port) {
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    local.sin_port = htons(port);
+    if (inet_pton(AF_INET, ipv4.c_str(), &local.sin_addr) != 1) return false;
+    return ::bind(fd_, reinterpret_cast<sockaddr*>(&local), sizeof local) == 0;
+}
+
 bool UdpSocket::set_receive_timeout_ms(int ms) {
     timeval tv{};
     tv.tv_sec = ms / 1000;
