@@ -16,7 +16,7 @@ Defined in `shared/protocol/include/edgepilot/wire.hpp`, implemented in
 |---|---|---|---|
 | 0 | magic | u16 | 0x4550 ("EP") |
 | 2 | version | u8 | 1 |
-| 3 | type | u8 | 1 = AICommand, 2 = RobotState, 3 = MotorCommand |
+| 3 | type | u8 | 1 = AICommand, 2 = RobotState, 3 = MotorCommand, 4 = TelemetryReport |
 | 4 | sequence | u32 | sender-assigned, increasing |
 
 ## AICommand (type 1, 29 bytes): AI worker → QNX controller
@@ -28,7 +28,7 @@ Defined in `shared/protocol/include/edgepilot/wire.hpp`, implemented in
 | 24 | mode | u8 | 0 = Drive, 1 = Stop |
 | 25 | confidence | f32 | 0..1 |
 
-## RobotState (type 2, 48 bytes): Webots bridge → AI worker
+## RobotState (type 2, 48 bytes): Webots bridge → QNX controller and AI worker
 
 | Offset | Field | Type | Unit |
 |---|---|---|---|
@@ -46,6 +46,35 @@ Defined in `shared/protocol/include/edgepilot/wire.hpp`, implemented in
 | 16 | right_wheel_velocity | f64 | rad/s |
 | 24 | mode | u8 | 0 Startup, 1 Normal, 2 Degraded, 3 Fallback, 4 Fault, 5 Recovery |
 
+## TelemetryReport (type 4, 57 bytes): QNX controller → Webots bridge → dashboard
+
+Sent about 10 times per second by the transmit thread (built by the telemetry
+thread). Monitoring only: no control decision depends on it.
+
+| Offset | Field | Type | Unit |
+|---|---|---|---|
+| 8 | mode | u8 | ControllerMode (as in MotorCommand) |
+| 9 | command_age_ms | f64 | ms, -1 = no command yet |
+| 17 | loop_period_ms | f64 | ms, average interval over the report window |
+| 25 | jitter_max_us | f64 | µs, max \|interval - 10 ms\| over the window |
+| 33 | exec_max_us | f64 | µs, max cycle execution time over the window |
+| 41 | wake_latency_max_us | f64 | µs, max wake-up latency over the window |
+| 49 | deadline_misses | u32 | total since start |
+| 53 | commands_accepted | u32 | total AI commands accepted since start |
+
+## Endpoints
+
+| Receiver | Address | Accepts |
+|---|---|---|
+| QNX controller | UDP 5600 (reached via the VM's public IP and port forwarding) | AICommand, RobotState |
+| Webots bridge | its own ephemeral port (QNX replies to it) | MotorCommand, TelemetryReport |
+| AI worker | 127.0.0.1:5601 (`--state-port`) | RobotState |
+| Dashboard | 127.0.0.1:5602 | forwarded copies of the above, plus `AI took_ms=<ms> seq=<n>` text lines from the AI worker |
+
+QNX sends MotorCommand and TelemetryReport to the most recent sender of
+RobotState (the bridge); if no bridge is connected, to the most recent sender
+of AICommand.
+
 ## Validation (receiver side)
 A message is rejected (and counted) if it is too short, has a bad magic number,
 a different protocol version, an unexpected type, the wrong length for its type,
@@ -55,4 +84,5 @@ outside 0..1. Decoders never modify their output on failure.
 ## Freshness
 Command age is measured with the QNX controller's own monotonic clock, from the
 moment a command is received. Timestamps from the Mac are never compared with
-QNX timestamps. (Details in Phase 6.)
+QNX timestamps. How the age drives the controller's mode is described in
+`real-time-design.md` (watchdog state machine).

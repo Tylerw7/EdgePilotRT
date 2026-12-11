@@ -1,4 +1,4 @@
-# QNX Development Setup (Phase 0)
+# QNX Development Setup (one-time)
 
 Status: **Verified 2026-11-26** — a C++ program built with QNX SDP 8.0 ran on a QNX 8.0 QEMU target.
 
@@ -16,7 +16,7 @@ Status: **Verified 2026-11-26** — a C++ program built with QNX SDP 8.0 ran on 
 | QNX Software Center | 2.0.4 |
 | QNX SDP | 8.0, installed at `~/qnx800` |
 | QNX target | QNX 8.0.0 x86_64, QEMU image built with `mkqnximage` in `~/qnxvm` |
-| Target IP | 192.168.122.143 (libvirt network; may change after a rebuild) |
+| Target IP | 192.168.122.x on the VM's libvirt network; can change between boots, so always use `mkqnximage --getip` |
 
 Why a cloud VM: QNX SDP 8.0 does not support macOS or ARM hosts, and VirtualBox on Apple Silicon only runs ARM guests.
 
@@ -67,8 +67,26 @@ In Software Center: sign in, deploy the license, then Add Installation → QNX S
 ```bash
 [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
 ```
+Boot with `--ssh-ident=$HOME/.ssh/id_ed25519.pub` so `root` can log in with that key.
 
-## Every session
+### 6. Open UDP 5600 from your Mac only (run on the Mac)
+```bash
+MYIP=$(curl -4 -s https://ifconfig.me)
+gcloud compute instances add-tags edgepilot-dev --zone=us-west1-a --tags=edgepilot-qnx
+gcloud compute firewall-rules create edgepilot-udp-5600 \
+  --network=default --direction=INGRESS --action=ALLOW \
+  --rules=udp:5600 --source-ranges="$MYIP/32" --target-tags=edgepilot-qnx
+```
+Inside the VM, `scripts/setup-port-forward.sh` forwards that port to the QNX
+target (re-run it after every VM or QNX restart).
+
+### 7. Webots on the Mac
+Homebrew's `webots` cask is disabled (it fails macOS Gatekeeper), so download
+the macOS `.dmg` from cyberbotics.com, drag Webots to Applications, then allow
+it once in **System Settings → Privacy & Security → Open Anyway**. Set
+`export WEBOTS_HOME=/Applications/Webots.app/Contents` (note `Contents`).
+
+## Every session (the short version; full guide in running-the-demo.md)
 
 **Terminal 1 (VM): boot the QNX target**
 ```bash
@@ -109,3 +127,5 @@ Hello from QNX
 - The console's browser SSH button logs you in as `t4wettach`, a different user from `tylerwettach`. Do all project work as `tylerwettach`.
 - `No matching fbConfigs` and `glx` warnings from Software Center over X forwarding are harmless.
 - Don't upgrade to Ubuntu 26.04. QNX SDP 8.0 supports 22.04 and 24.04.
+- Console-created VMs default to an `e2` machine type, which has no nested virtualization; use an Intel type such as `n2-standard-4`.
+- The QNX target only allows root SSH with a key (`--ssh-ident`).

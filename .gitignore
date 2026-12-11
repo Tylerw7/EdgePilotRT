@@ -72,3 +72,6 @@ build/
 simulator/worlds/.*.wbproj
 simulator/worlds/.*.jpg
 simulator/controllers/epuck_drive/epuck_drive
+
+# macOS
+.DS_Store

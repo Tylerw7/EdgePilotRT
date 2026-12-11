@@ -49,7 +49,7 @@ real-time scheduling?
 **Setup:** same environment as section 1. AI worker on the Mac sending
 `normal`-profile commands over the internet for the whole run. 30 s per run
 (about 3000 cycles). CPU load: `cpu_hog`, one busy thread per CPU, default
-priority. Raw data: `benchmarks/results/20261206-031928/` (per-cycle CSV + log).
+priority. Raw data: `benchmarks/results/20261206-031928/` (one per-cycle CSV per run; the console logs are not committed).
 Scripts: `benchmarks/scripts/run-controller-benchmark.sh`, `summarize.py`.
 
 | Run | Scheduling | Load | Wake latency avg / p99 / max (µs) | \|Jitter\| p50 / p99 / max (µs) | Exec p99 / max (µs) | Deadline misses | Skipped periods | Time in NORMAL |
@@ -80,3 +80,32 @@ rather than running cycles back to back.
   its p99 values remain low; most likely noise from the virtualization layers.
 - One 30 s run per configuration; repetitions are planned for Phase 9.
 - Same double-virtualization caveat as section 1.
+
+## 3. Watchdog behaviour, end to end (Phases 6–7), 2026-12-11
+
+**Setup:** full system: Webots bridge and AI worker on the Mac, controller on
+QNX (SCHED_FIFO 50), commands over the internet. AI profiles switched by hand.
+Source: controller console output (mode-change lines and summaries).
+
+### Oscillation under an overloaded AI (150–300 ms per decision)
+Same scenario for both (15 s normal, 15 s overloaded, 3 s pause, 10 s normal):
+
+| State machine version | Mode changes | Behaviour while overloaded |
+|---|---|---|
+| Step up on any single fresh command | 77 | speed flipped between 100%, 50% and 0 several times per second |
+| Step up only on a healthy streak (final) | **7** | NORMAL → DEGRADED → FALLBACK, then stayed stopped until the AI was healthy again |
+
+### Reaction times (final version, robot in Webots)
+| Event | Observed |
+|---|---|
+| AI killed: NORMAL → DEGRADED | at a command age of 155–160 ms |
+| AI killed: DEGRADED → FALLBACK (wheels 0) | at a command age of 255–260 ms |
+| AI restarted: FALLBACK → RECOVERY → NORMAL | NORMAL 0.24–0.26 s after RECOVERY |
+| Overloaded AI for about 18 s | stayed in FALLBACK the whole time |
+
+The transition ages exceed the 150 / 250 ms thresholds by up to one control
+period (10 ms), because the mode is evaluated once per cycle.
+
+Across a 255 s end-to-end run including kills, restarts and overload: 0 deadline
+misses, 0 dropped samples, 0 send failures, |jitter| p99 205 µs, execution time
+p99 3.2 µs.
