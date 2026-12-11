@@ -99,7 +99,7 @@ def main():
     mode_line, = ax_mode.step([], [], where="post", color="#37474f", lw=2)
 
     ax_age = fig.add_subplot(grid[1, 2])
-    ax_age.set_title("AI command age at QNX (ms)")
+    ax_age.set_title("AI command age at QNX (ms, capped at 600)")
     ax_age.axhline(150, ls="--", color=COLORS["DEGRADED"], lw=1, label="DEGRADED > 150 ms")
     ax_age.axhline(250, ls="--", color=COLORS["FALLBACK"], lw=1, label="FALLBACK > 250 ms")
     ax_age.legend(loc="upper left", fontsize=8)
@@ -144,7 +144,7 @@ def main():
             latest.update(mode=name, age=age if age >= 0 else None, period=period, wake=wake,
                           misses=misses, accepted=accepted, telemetry_at=now)
             mode_s.add(now, LEVELS.index(name) if name in LEVELS else float("nan"))
-            age_s.add(now, age if age >= 0 else float("nan"))
+            age_s.add(now, min(age, 600.0) if age >= 0 else float("nan"))
             jitter_s.add(now, jitter)
             exec_s.add(now, exe)
 
@@ -167,7 +167,7 @@ def main():
         ai_line.set_data(list(ai_s.t), list(ai_s.v))
         for ax in (ax_mode, ax_age, ax_loop, ax_ai):
             ax.set_xlim(now - w, now)
-        ax_age.set_ylim(0, max(400, age_s.max(0) * 1.15))
+        ax_age.set_ylim(0, 620)
         ax_loop.set_ylim(0, max(300, jitter_s.max(0) * 1.2, exec_s.max(0) * 1.2))
         ax_ai.set_ylim(0, max(350, ai_s.max(0) * 1.15))
 
