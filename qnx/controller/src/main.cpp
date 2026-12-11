@@ -98,6 +98,7 @@ int main(int argc, char** argv) {
     edgepilot::CommandMailbox mailbox;
     edgepilot::StateMailbox robot_states;
     edgepilot::OutputBuffer outputs;
+    edgepilot::TelemetryOut telemetry_reports;
     auto samples = std::make_unique<edgepilot::SampleRing>();  // large: lives on the heap
     std::atomic<bool> stop{false};
 
@@ -106,12 +107,12 @@ int main(int argc, char** argv) {
     control_cfg.fifo_priority = opt.rt_priority;
 
     edgepilot::CommandReceiver receiver(socket, mailbox, robot_states, control_cfg.modes.stale_after_ns, below(opt.rt_priority, 20));
-    edgepilot::MotorTransmitter transmitter(socket, outputs, control_cfg.period_ns, below(opt.rt_priority, 25));
+    edgepilot::MotorTransmitter transmitter(socket, outputs, telemetry_reports, control_cfg.period_ns, below(opt.rt_priority, 25));
 
     edgepilot::TelemetryConfig telemetry_cfg;
     telemetry_cfg.period_ns = control_cfg.period_ns;
     telemetry_cfg.csv_path = opt.csv_path;
-    edgepilot::Telemetry telemetry(telemetry_cfg, *samples, receiver, transmitter);
+    edgepilot::Telemetry telemetry(telemetry_cfg, *samples, receiver, transmitter, telemetry_reports);
 
     edgepilot::ControlLoop loop(control_cfg, mailbox, robot_states, outputs, *samples, stop);
 

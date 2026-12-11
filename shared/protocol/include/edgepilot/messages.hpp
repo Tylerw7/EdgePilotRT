@@ -46,6 +46,20 @@ struct MotorCommand {
     ControllerMode mode = ControllerMode::Startup;
 };
 
+// Controller health summary, sent about 10 times per second for monitoring
+// (dashboard). Never used for any control decision.
+struct TelemetryReport {
+    std::uint32_t sequence = 0;
+    ControllerMode mode = ControllerMode::Startup;
+    double command_age_ms = -1.0;          // -1 = no command yet
+    double loop_period_ms = 0.0;           // average interval over the report window
+    double jitter_max_us = 0.0;            // max |interval - period| over the window
+    double exec_max_us = 0.0;              // max control-cycle execution time over the window
+    double wake_latency_max_us = 0.0;      // max wake-up latency over the window
+    std::uint32_t deadline_misses = 0;     // total since start
+    std::uint32_t commands_accepted = 0;   // total AI commands accepted since start
+};
+
 // The on-the-wire byte format is defined in wire.hpp. Never send these
 // structs over the network as raw memory.
 

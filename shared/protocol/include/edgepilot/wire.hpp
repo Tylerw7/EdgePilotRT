@@ -22,12 +22,14 @@ constexpr std::size_t kHeaderSize = 8;
 constexpr std::size_t kAICommandSize = kHeaderSize + 8 + 8 + 1 + 4;  // 29
 constexpr std::size_t kRobotStateSize = kHeaderSize + 5 * 8;         // 48
 constexpr std::size_t kMotorCommandSize = kHeaderSize + 8 + 8 + 1;   // 25
+constexpr std::size_t kTelemetrySize = kHeaderSize + 1 + 5 * 8 + 4 + 4;  // 57
 constexpr std::size_t kMaxMessageSize = 64;  // receive buffers use this size
 
 enum class MessageType : std::uint8_t {
     AICommand = 1,
     RobotState = 2,
     MotorCommand = 3,
+    Telemetry = 4,
 };
 
 enum class DecodeResult : std::uint8_t {
@@ -47,6 +49,7 @@ const char* to_string(DecodeResult result);
 std::size_t encode(const AICommand& msg, std::uint8_t* out, std::size_t capacity);
 std::size_t encode(const RobotState& msg, std::uint8_t* out, std::size_t capacity);
 std::size_t encode(const MotorCommand& msg, std::uint8_t* out, std::size_t capacity);
+std::size_t encode(const TelemetryReport& msg, std::uint8_t* out, std::size_t capacity);
 
 // Reads only the header, so a receiver can choose which decoder to call.
 DecodeResult peek_type(const std::uint8_t* data, std::size_t length, MessageType& type);
@@ -55,5 +58,6 @@ DecodeResult peek_type(const std::uint8_t* data, std::size_t length, MessageType
 DecodeResult decode(const std::uint8_t* data, std::size_t length, AICommand& out);
 DecodeResult decode(const std::uint8_t* data, std::size_t length, RobotState& out);
 DecodeResult decode(const std::uint8_t* data, std::size_t length, MotorCommand& out);
+DecodeResult decode(const std::uint8_t* data, std::size_t length, TelemetryReport& out);
 
 }  // namespace edgepilot::wire

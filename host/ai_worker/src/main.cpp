@@ -48,13 +48,14 @@ struct Options {
     std::uint16_t target_port = 5600;
     bool quiet = false;
     std::uint16_t state_port = 0;  // 0 = use the built-in fake robot
+    std::uint16_t dashboard_port = 0;  // 0 = off
 };
 
 void print_usage() {
     std::fprintf(stderr,
         "Usage: edgepilot_ai_worker [--profile fast|normal|slow|overloaded|unavailable]\n"
         "                           [--cpu] [--duration SECONDS] [--seed N]\n"
-        "                           [--target IP[:PORT]] [--quiet] [--state-port N]\n"
+        "                           [--target IP[:PORT]] [--quiet] [--state-port N] [--dashboard-port N]\n"
         "  --cpu       burn CPU during processing instead of sleeping\n"
         "  --target    send commands to the QNX controller over UDP (default port 5600)\n"
         "  --quiet     print one status line per second instead of every command\n"
@@ -94,6 +95,8 @@ std::optional<Options> parse_args(int argc, char** argv) {
             opt.quiet = true;
         } else if (arg == "--state-port" && i + 1 < argc) {
             opt.state_port = static_cast<std::uint16_t>(std::atoi(argv[++i]));
+        } else if (arg == "--dashboard-port" && i + 1 < argc) {
+            opt.dashboard_port = static_cast<std::uint16_t>(std::atoi(argv[++i]));
         } else {
             return std::nullopt;
         }
@@ -206,6 +209,8 @@ int main(int argc, char** argv) {
     RobotState webots_state;
     bool have_webots_state = false;
     std::uint64_t states_received = 0;
+    net::Endpoint dashboard;
+    if (opt->dashboard_port != 0) net::make_endpoint("127.0.0.1", opt->dashboard_port, dashboard);
 
     std::printf("EdgePilot RT AI worker (protocol v%d)\n", edgepilot::kProtocolVersion);
     std::printf("profile=%s  mode=%s  duration=%s  seed=%u  target=%s\n",
@@ -278,6 +283,12 @@ int main(int argc, char** argv) {
                 ++sent;
             } else {
                 ++send_failures;
+            }
+            if (dashboard.valid) {  // AI timing for the dashboard (monitoring only)
+                char text[64];
+                const int len = std::snprintf(text, sizeof text, "AI took_ms=%.2f seq=%u",
+                                              took.count() / 1000.0, last_command.sequence);
+                socket.send_to(reinterpret_cast<const std::uint8_t*>(text), static_cast<std::size_t>(len), dashboard);
             }
         }
 

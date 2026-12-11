@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "cycle_sample.hpp"
+#include "motor_transmitter.hpp"
 
 namespace edgepilot {
 
@@ -28,7 +29,7 @@ struct TelemetryConfig {
 class Telemetry {
 public:
     Telemetry(const TelemetryConfig& config, SampleRing& ring, const CommandReceiver& receiver,
-              const MotorTransmitter& transmitter);
+              const MotorTransmitter& transmitter, TelemetryOut& reports);
     ~Telemetry();
 
     void start();
@@ -55,6 +56,9 @@ private:
     SampleRing& ring_;
     const CommandReceiver& receiver_;
     const MotorTransmitter& transmitter_;
+    TelemetryOut& reports_;  // health summaries for the dashboard
+    std::uint64_t total_misses_ = 0;
+    std::uint32_t report_sequence_ = 0;
 
     std::atomic<bool> running_{false};
     std::thread thread_;

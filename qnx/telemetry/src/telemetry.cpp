@@ -49,8 +49,8 @@ Stats compute(std::vector<std::int64_t> v) {
 }  // namespace
 
 Telemetry::Telemetry(const TelemetryConfig& config, SampleRing& ring, const CommandReceiver& receiver,
-                     const MotorTransmitter& transmitter)
-    : config_(config), ring_(ring), receiver_(receiver), transmitter_(transmitter) {
+                     const MotorTransmitter& transmitter, TelemetryOut& reports)
+    : config_(config), ring_(ring), receiver_(receiver), transmitter_(transmitter), reports_(reports) {
     all_.reserve(100 * 60 * 30);  // 30 minutes at 100 Hz, allocated up front
 }
 
@@ -91,8 +91,37 @@ void Telemetry::run() {
 }
 
 void Telemetry::drain() {
-    CycleSample s;
-    while (ring_.pop(s)) consume(s);
+    CycleSample s, last;
+    std::size_t n = 0, intervals = 0;
+    std::int64_t interval_sum = 0, jitter_max = 0, exec_max = 0, wake_max = 0;
+    while (ring_.pop(s)) {
+        consume(s);
+        last = s;
+        ++n;
+        if (s.interval_ns > 0) {
+            const std::int64_t j = s.interval_ns - config_.period_ns;
+            ++intervals;
+            interval_sum += s.interval_ns;
+            jitter_max = std::max(jitter_max, j < 0 ? -j : j);
+        }
+        exec_max = std::max(exec_max, s.exec_ns);
+        wake_max = std::max(wake_max, s.wake_latency_ns);
+    }
+    if (n == 0) return;
+
+    // Health summary of the samples just processed (about 100 ms worth),
+    // handed wait-free to the transmit thread for the dashboard.
+    TelemetryReport r;
+    r.sequence = ++report_sequence_;
+    r.mode = last.mode;
+    r.command_age_ms = last.command_age_ns < 0 ? -1.0 : ms(last.command_age_ns);
+    r.loop_period_ms = intervals ? ms(interval_sum / static_cast<std::int64_t>(intervals)) : 0.0;
+    r.jitter_max_us = us(jitter_max);
+    r.exec_max_us = us(exec_max);
+    r.wake_latency_max_us = us(wake_max);
+    r.deadline_misses = static_cast<std::uint32_t>(total_misses_);
+    r.commands_accepted = static_cast<std::uint32_t>(receiver_.stats().accepted);
+    reports_.write(r);
 }
 
 void Telemetry::consume(const CycleSample& s) {
@@ -131,7 +160,10 @@ void Telemetry::consume(const CycleSample& s) {
     w.wake_max = std::max(w.wake_max, s.wake_latency_ns);
     w.exec_sum += s.exec_ns;
     w.exec_max = std::max(w.exec_max, s.exec_ns);
-    if (s.deadline_miss) ++w.misses;
+    if (s.deadline_miss) {
+        ++w.misses;
+        ++total_misses_;
+    }
     w.last_age = s.command_age_ns;
     w.mode = s.mode;
 

@@ -13,6 +13,7 @@ namespace edgepilot::wire {
 static_assert(std::numeric_limits<double>::is_iec559, "IEEE-754 double required");
 static_assert(std::numeric_limits<float>::is_iec559, "IEEE-754 float required");
 static_assert(kRobotStateSize <= kMaxMessageSize, "kMaxMessageSize too small");
+static_assert(kTelemetrySize <= kMaxMessageSize, "kMaxMessageSize too small");
 
 namespace {
 
@@ -228,6 +229,50 @@ DecodeResult decode(const std::uint8_t* data, std::size_t length, MotorCommand& 
     return DecodeResult::Ok;
 }
 
+// ---------------- TelemetryReport ----------------
+
+std::size_t encode(const TelemetryReport& msg, std::uint8_t* out, std::size_t capacity) {
+    if (capacity < kTelemetrySize) return 0;
+    Writer w(out);
+    write_header(w, MessageType::Telemetry, msg.sequence);
+    w.u8(static_cast<std::uint8_t>(msg.mode));
+    w.f64(msg.command_age_ms);
+    w.f64(msg.loop_period_ms);
+    w.f64(msg.jitter_max_us);
+    w.f64(msg.exec_max_us);
+    w.f64(msg.wake_latency_max_us);
+    w.u32(msg.deadline_misses);
+    w.u32(msg.commands_accepted);
+    return kTelemetrySize;
+}
+
+DecodeResult decode(const std::uint8_t* data, std::size_t length, TelemetryReport& out) {
+    Reader r(data);
+    std::uint32_t sequence = 0;
+    const DecodeResult header = read_header(r, length, MessageType::Telemetry, kTelemetrySize, sequence);
+    if (header != DecodeResult::Ok) return header;
+
+    TelemetryReport msg;
+    msg.sequence = sequence;
+    const std::uint8_t mode = r.u8();
+    msg.command_age_ms = r.f64();
+    msg.loop_period_ms = r.f64();
+    msg.jitter_max_us = r.f64();
+    msg.exec_max_us = r.f64();
+    msg.wake_latency_max_us = r.f64();
+    msg.deadline_misses = r.u32();
+    msg.commands_accepted = r.u32();
+
+    if (mode > static_cast<std::uint8_t>(ControllerMode::Recovery)) return DecodeResult::BadValue;
+    msg.mode = static_cast<ControllerMode>(mode);
+    if (!all_finite({msg.command_age_ms, msg.loop_period_ms, msg.jitter_max_us, msg.exec_max_us,
+                     msg.wake_latency_max_us})) {
+        return DecodeResult::BadValue;
+    }
+    out = msg;
+    return DecodeResult::Ok;
+}
+
 // ---------------- Header peek ----------------
 
 DecodeResult peek_type(const std::uint8_t* data, std::size_t length, MessageType& type) {
@@ -237,7 +282,7 @@ DecodeResult peek_type(const std::uint8_t* data, std::size_t length, MessageType
     if (r.u8() != kProtocolVersion) return DecodeResult::BadVersion;
     const std::uint8_t raw = r.u8();
     if (raw < static_cast<std::uint8_t>(MessageType::AICommand) ||
-        raw > static_cast<std::uint8_t>(MessageType::MotorCommand)) {
+        raw > static_cast<std::uint8_t>(MessageType::Telemetry)) {
         return DecodeResult::WrongType;
     }
     type = static_cast<MessageType>(raw);

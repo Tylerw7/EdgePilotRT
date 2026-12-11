@@ -94,6 +94,23 @@ int main() {
     CHECK(mc_back.mode == ControllerMode::Fallback);
     CHECK(mc_back.right_wheel_velocity == -3.0);
 
+    // --- TelemetryReport round trip ---
+    TelemetryReport tr;
+    tr.sequence = 9;
+    tr.mode = ControllerMode::Degraded;
+    tr.command_age_ms = 160.5;
+    tr.loop_period_ms = 10.0;
+    tr.jitter_max_us = 85.0;
+    tr.exec_max_us = 2.5;
+    tr.wake_latency_max_us = 610.0;
+    tr.commands_accepted = 1234;
+    CHECK(encode(tr, buf, sizeof buf) == kTelemetrySize);
+    CHECK(peek_type(buf, kTelemetrySize, type) == DecodeResult::Ok && type == MessageType::Telemetry);
+    TelemetryReport tr_back;
+    CHECK(decode(buf, kTelemetrySize, tr_back) == DecodeResult::Ok);
+    CHECK(tr_back.mode == ControllerMode::Degraded && tr_back.command_age_ms == 160.5);
+    CHECK(tr_back.commands_accepted == 1234);
+
     std::puts("wire tests passed");
     return 0;
 }

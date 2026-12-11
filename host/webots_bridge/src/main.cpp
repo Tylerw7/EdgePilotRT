@@ -44,6 +44,7 @@ struct Options {
     std::uint16_t qnx_port = 5600;
     std::uint16_t ai_port = 5601;
     int link_timeout_ms = 500;
+    std::uint16_t dashboard_port = 5602;  // 0 = off
 };
 
 bool parse_args(int argc, char** argv, Options& opt) {
@@ -58,6 +59,8 @@ bool parse_args(int argc, char** argv, Options& opt) {
             }
         } else if (arg == "--ai-port" && i + 1 < argc) {
             opt.ai_port = static_cast<std::uint16_t>(std::atoi(argv[++i]));
+        } else if (arg == "--dashboard-port" && i + 1 < argc) {
+            opt.dashboard_port = static_cast<std::uint16_t>(std::atoi(argv[++i]));
         } else if (arg == "--link-timeout-ms" && i + 1 < argc) {
             opt.link_timeout_ms = std::atoi(argv[++i]);
         } else {
@@ -84,17 +87,18 @@ const char* mode_name(ControllerMode mode) {
 int main(int argc, char** argv) {
     Options opt;
     if (!parse_args(argc, argv, opt)) {
-        std::fprintf(stderr, "Usage: edgepilot_webots_bridge --qnx VM_IP[:PORT] [--ai-port N] [--link-timeout-ms MS]\n");
+        std::fprintf(stderr, "Usage: edgepilot_webots_bridge --qnx VM_IP[:PORT] [--ai-port N] [--dashboard-port N] [--link-timeout-ms MS]\n");
         return 2;
     }
 
-    net::Endpoint qnx, ai;
+    net::Endpoint qnx, ai, dashboard;
     net::UdpSocket socket;
     if (!net::make_endpoint(opt.qnx_ip, opt.qnx_port, qnx) || !net::make_endpoint("127.0.0.1", opt.ai_port, ai) ||
         !socket.open() || !socket.set_nonblocking()) {
         std::fprintf(stderr, "network setup failed\n");
         return 1;
     }
+    if (opt.dashboard_port != 0) net::make_endpoint("127.0.0.1", opt.dashboard_port, dashboard);
 
     webots::Robot robot;
     const int time_step_ms = static_cast<int>(robot.getBasicTimeStep());
@@ -152,6 +156,7 @@ int main(int argc, char** argv) {
         const std::size_t n = wire::encode(state, out, sizeof out);
         socket.send_to(out, n, qnx);
         socket.send_to(out, n, ai);
+        if (dashboard.valid) socket.send_to(out, n, dashboard);
         ++states_sent;
 
         // 3. Read every MotorCommand QNX has sent; keep the newest.
@@ -159,6 +164,8 @@ int main(int argc, char** argv) {
             net::Endpoint from;
             const long got = socket.receive(in, sizeof in, from);
             if (got <= 0) break;
+            // Forward everything QNX sends (motor commands + telemetry) to the dashboard.
+            if (dashboard.valid) socket.send_to(in, static_cast<std::size_t>(got), dashboard);
             MotorCommand m;
             if (wire::decode(in, static_cast<std::size_t>(got), m) == wire::DecodeResult::Ok) {
                 motor = m;
