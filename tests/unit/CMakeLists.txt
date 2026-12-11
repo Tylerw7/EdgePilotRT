@@ -28,3 +28,7 @@ if(TARGET edgepilot_control)
   target_link_libraries(test_motor_math PRIVATE edgepilot_control)
   add_test(NAME motor_math COMMAND test_motor_math)
 endif()
+
+add_executable(test_mode_state_machine test_mode_state_machine.cpp)
+target_link_libraries(test_mode_state_machine PRIVATE edgepilot_watchdog)
+add_test(NAME mode_state_machine COMMAND test_mode_state_machine)

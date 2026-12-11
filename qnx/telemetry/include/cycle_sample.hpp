@@ -5,6 +5,7 @@
 
 #include "edgepilot/messages.hpp"
 #include "edgepilot/spsc_ring.hpp"
+#include "mode_state_machine.hpp"
 
 namespace edgepilot {
 
@@ -18,6 +19,7 @@ struct CycleSample {
     std::int64_t command_age_ns = -1;   // age of the newest command at wake time, -1 if none yet
     std::uint32_t skipped_periods = 0;  // periods skipped after an overrun
     ControllerMode mode = ControllerMode::Startup;
+    TransitionReason transition = TransitionReason::None;  // set on the cycle the mode changed
     bool deadline_miss = false;         // finished after the NEXT cycle's scheduled start
 };
 

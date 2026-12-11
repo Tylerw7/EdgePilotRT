@@ -10,6 +10,7 @@ enable_testing()
 add_subdirectory(shared/protocol)
 add_subdirectory(shared/net)
 add_subdirectory(shared/rt)
+add_subdirectory(qnx/watchdog)   # pure logic: also built and tested on the host
 
 if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
   message(STATUS "EdgePilot RT: building QNX target components")

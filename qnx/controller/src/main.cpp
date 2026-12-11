@@ -101,10 +101,10 @@ int main(int argc, char** argv) {
     std::atomic<bool> stop{false};
 
     edgepilot::ControlConfig control_cfg;
-    control_cfg.command_timeout_ns = static_cast<std::int64_t>(opt.timeout_ms) * 1'000'000;
+    control_cfg.modes.stale_after_ns = static_cast<std::int64_t>(opt.timeout_ms) * 1'000'000;
     control_cfg.fifo_priority = opt.rt_priority;
 
-    edgepilot::CommandReceiver receiver(socket, mailbox, control_cfg.command_timeout_ns, below(opt.rt_priority, 20));
+    edgepilot::CommandReceiver receiver(socket, mailbox, control_cfg.modes.stale_after_ns, below(opt.rt_priority, 20));
     edgepilot::MotorTransmitter transmitter(socket, outputs, control_cfg.period_ns, below(opt.rt_priority, 25));
 
     edgepilot::TelemetryConfig telemetry_cfg;

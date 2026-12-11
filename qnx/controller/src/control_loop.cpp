@@ -13,17 +13,18 @@ constexpr double kAxleLength = 0.052;    // m
 constexpr double kMaxWheelSpeed = 6.28;  // rad/s
 }  // namespace
 
-MotorCommand compute_motor_command(const AICommand& cmd, std::uint32_t sequence, ControllerMode mode) {
+MotorCommand compute_motor_command(const AICommand& cmd, std::uint32_t sequence, ControllerMode mode,
+                                   double speed_scale) {
     MotorCommand out;
     out.sequence = sequence;
     out.mode = mode;
-    if (mode == ControllerMode::Normal && cmd.mode == CommandMode::Drive) {
+    if (speed_scale > 0.0 && cmd.mode == CommandMode::Drive) {
         const double left = (cmd.linear_velocity - cmd.angular_velocity * kAxleLength / 2.0) / kWheelRadius;
         const double right = (cmd.linear_velocity + cmd.angular_velocity * kAxleLength / 2.0) / kWheelRadius;
-        out.left_wheel_velocity = std::clamp(left, -kMaxWheelSpeed, kMaxWheelSpeed);
-        out.right_wheel_velocity = std::clamp(right, -kMaxWheelSpeed, kMaxWheelSpeed);
+        out.left_wheel_velocity = std::clamp(left * speed_scale, -kMaxWheelSpeed, kMaxWheelSpeed);
+        out.right_wheel_velocity = std::clamp(right * speed_scale, -kMaxWheelSpeed, kMaxWheelSpeed);
     }
-    return out;  // any other mode: wheels stay at 0 (safe stop)
+    return out;  // speed_scale 0 or a STOP command: wheels stay at 0
 }
 
 ControlLoop::ControlLoop(const ControlConfig& config, CommandMailbox& mailbox, OutputBuffer& outputs,
@@ -39,26 +40,25 @@ void ControlLoop::run() {
     std::int64_t previous_wake = 0;
     std::uint64_t cycle = 0;
     std::uint32_t motor_sequence = 0;
+    bool overran_last_cycle = false;
     ReceivedCommand latest;  // this thread's private copy of the newest command
+    ModeStateMachine modes(config_.modes);
 
     while (!stop_.load(std::memory_order_relaxed)) {
         // Wait for the next ABSOLUTE deadline (no drift).
         rt::sleep_until_ns(scheduled);
         const std::int64_t wake = rt::now_ns();
 
-        // 1. Inputs: newest command (wait-free).
-        mailbox_.latest(latest);
-
-        // 2. Mode: freshness judged only with QNX's own monotonic clock.
+        // 1. Inputs: newest command (wait-free). `new_command` = arrived since last cycle.
+        const bool new_command = mailbox_.latest(latest);
         const std::int64_t age = latest.valid ? wake - latest.received_at_ns : -1;
-        ControllerMode mode = ControllerMode::Startup;
-        if (latest.valid) {
-            mode = (age <= config_.command_timeout_ns) ? ControllerMode::Normal : ControllerMode::Fallback;
-        }
 
-        // 3. Outputs: wheel speeds, published wait-free for the transmit thread.
+        // 2. Mode: the watchdog state machine (QNX clock only, no AI involvement).
+        const ModeDecision decision = modes.update(age, new_command, overran_last_cycle);
+
+        // 3. Outputs: scaled wheel speeds, published wait-free for the transmit thread.
         OutputFrame frame;
-        frame.motor = compute_motor_command(latest.command, ++motor_sequence, mode);
+        frame.motor = compute_motor_command(latest.command, ++motor_sequence, decision.mode, decision.speed_scale);
         frame.peer = latest.sender;
         frame.valid = latest.valid;
         outputs_.write(frame);
@@ -72,17 +72,18 @@ void ControlLoop::run() {
         sample.interval_ns = (cycle == 0) ? 0 : wake - previous_wake;
         sample.exec_ns = done - wake;
         sample.command_age_ns = age;
-        sample.mode = mode;
+        sample.mode = decision.mode;
+        sample.transition = decision.transition;
         sample.deadline_miss = done > scheduled + period;
 
-        // Next deadline. If we have already passed it (overrun), skip the missed
-        // periods instead of running several cycles back-to-back to "catch up".
+        // Next deadline. On overrun, skip the missed periods instead of bursting.
         scheduled += period;
         if (done >= scheduled) {
             const std::int64_t skip = (done - scheduled) / period + 1;
             scheduled += skip * period;
             sample.skipped_periods = static_cast<std::uint32_t>(skip);
         }
+        overran_last_cycle = sample.deadline_miss;
 
         samples_.push(sample);  // never blocks; dropped and counted if telemetry is behind
         previous_wake = wake;

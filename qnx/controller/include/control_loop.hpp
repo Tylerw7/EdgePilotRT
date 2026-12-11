@@ -5,26 +5,27 @@
 
 #include "command_mailbox.hpp"
 #include "cycle_sample.hpp"
+#include "mode_state_machine.hpp"
 #include "motor_transmitter.hpp"
 
 namespace edgepilot {
 
 struct ControlConfig {
-    std::int64_t period_ns = 10'000'000;            // 100 Hz
-    std::int64_t command_timeout_ns = 250'000'000;  // older command -> FALLBACK
-    int fifo_priority = 50;                         // 0 = OS default (baseline)
+    std::int64_t period_ns = 10'000'000;  // 100 Hz
+    ModeConfig modes;                     // watchdog thresholds (see mode_state_machine.hpp)
+    int fifo_priority = 50;               // 0 = OS default (baseline)
 };
 
 // The periodic real-time control loop. Each cycle does a small, bounded job:
 //   wait for the next ABSOLUTE deadline -> read the latest command (wait-free)
-//   -> choose the mode -> compute wheel speeds -> publish outputs (wait-free)
-//   -> record a timing sample (never blocks).
+//   -> update the mode state machine -> compute wheel speeds -> publish outputs
+//   (wait-free) -> record a timing sample (never blocks).
 // Inside the loop: no locks, no heap allocation, no printing, no I/O.
 class ControlLoop {
 public:
     ControlLoop(const ControlConfig& config, CommandMailbox& mailbox, OutputBuffer& outputs,
                 SampleRing& samples, const std::atomic<bool>& stop);
-    void run();  // runs on the calling thread until `stop` becomes true
+    void run();
 
 private:
     const ControlConfig config_;
@@ -34,7 +35,8 @@ private:
     const std::atomic<bool>& stop_;
 };
 
-// Differential-drive inverse kinematics; wheels are 0 in any mode but NORMAL.
-MotorCommand compute_motor_command(const AICommand& cmd, std::uint32_t sequence, ControllerMode mode);
+// Differential-drive inverse kinematics, scaled by `speed_scale` (0 = stopped).
+MotorCommand compute_motor_command(const AICommand& cmd, std::uint32_t sequence, ControllerMode mode,
+                                   double speed_scale);
 
 }  // namespace edgepilot

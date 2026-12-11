@@ -4,6 +4,7 @@
 #include <chrono>
 
 #include "command_receiver.hpp"
+#include "mode_state_machine.hpp"
 #include "motor_transmitter.hpp"
 #include "rt_scheduling.hpp"
 
@@ -18,16 +19,9 @@ double us(std::int64_t ns) { return ns / 1e3; }
 unsigned long long u(std::uint64_t v) { return static_cast<unsigned long long>(v); }
 long long ll(std::int64_t v) { return static_cast<long long>(v); }
 
-const char* mode_name(ControllerMode mode) {
-    switch (mode) {
-        case ControllerMode::Startup:  return "STARTUP";
-        case ControllerMode::Normal:   return "NORMAL";
-        case ControllerMode::Degraded: return "DEGRADED";
-        case ControllerMode::Fallback: return "FALLBACK";
-        case ControllerMode::Fault:    return "FAULT";
-        case ControllerMode::Recovery: return "RECOVERY";
-    }
-    return "?";
+// Modes in which the AI is considered active (used for honest command-age stats).
+bool ai_active(ControllerMode m) {
+    return m == ControllerMode::Normal || m == ControllerMode::Degraded || m == ControllerMode::Recovery;
 }
 
 struct Stats {
@@ -67,7 +61,7 @@ void Telemetry::start() {
         csv_ = std::fopen(config_.csv_path.c_str(), "w");
         if (csv_) {
             std::fprintf(csv_, "cycle,scheduled_ns,wake_latency_ns,interval_ns,exec_ns,command_age_ns,"
-                               "skipped_periods,mode,deadline_miss\n");
+                               "skipped_periods,mode,deadline_miss,transition\n");
         } else {
             std::perror("could not open CSV file");
         }
@@ -77,7 +71,7 @@ void Telemetry::start() {
 }
 
 void Telemetry::stop() {
-    if (!running_.exchange(false)) return;  // already stopped (or never started)
+    if (!running_.exchange(false)) return;
     if (thread_.joinable()) thread_.join();
     print_summary();
     if (csv_) {
@@ -93,7 +87,7 @@ void Telemetry::run() {
         drain();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-    drain();  // whatever arrived after the last pass
+    drain();
 }
 
 void Telemetry::drain() {
@@ -105,21 +99,24 @@ void Telemetry::consume(const CycleSample& s) {
     all_.push_back(s);
 
     if (csv_) {
-        std::fprintf(csv_, "%llu,%lld,%lld,%lld,%lld,%lld,%u,%s,%d\n", u(s.cycle), ll(s.scheduled_ns),
+        std::fprintf(csv_, "%llu,%lld,%lld,%lld,%lld,%lld,%u,%s,%d,%s\n", u(s.cycle), ll(s.scheduled_ns),
                      ll(s.wake_latency_ns), ll(s.interval_ns), ll(s.exec_ns), ll(s.command_age_ns),
-                     s.skipped_periods, mode_name(s.mode), s.deadline_miss ? 1 : 0);
+                     s.skipped_periods, mode_name(s.mode), s.deadline_miss ? 1 : 0, reason_name(s.transition));
     }
 
-    if (!has_mode_ || s.mode != previous_mode_) {
-        if (has_mode_) {
-            std::printf("mode %s -> %s at %.2f s (command age %s%.0f ms)\n", mode_name(previous_mode_),
-                        mode_name(s.mode), s.scheduled_ns / 1e9, s.command_age_ns < 0 ? "n/a " : "",
-                        s.command_age_ns < 0 ? 0.0 : ms(s.command_age_ns));
-            std::fflush(stdout);
+    if (has_mode_ && s.mode != previous_mode_) {
+        char age[32];
+        if (s.command_age_ns < 0) {
+            std::snprintf(age, sizeof age, "none");
+        } else {
+            std::snprintf(age, sizeof age, "%.0f ms", ms(s.command_age_ns));
         }
-        previous_mode_ = s.mode;
-        has_mode_ = true;
+        std::printf("mode %-8s -> %-8s at %7.2f s  (%s, command age %s)\n", mode_name(previous_mode_),
+                    mode_name(s.mode), s.scheduled_ns / 1e9, reason_name(s.transition), age);
+        std::fflush(stdout);
     }
+    previous_mode_ = s.mode;
+    has_mode_ = true;
 
     if (window_start_ns_ < 0) window_start_ns_ = s.scheduled_ns;
     Window& w = window_;
@@ -173,7 +170,7 @@ void Telemetry::print_summary() {
     }
 
     std::vector<std::int64_t> wake, jitter, jitter_abs, exec, age;
-    std::uint64_t misses = 0, skipped = 0;
+    std::uint64_t misses = 0, skipped = 0, transitions = 0;
     std::uint64_t mode_cycles[6] = {0, 0, 0, 0, 0, 0};
     for (const auto& s : all_) {
         wake.push_back(s.wake_latency_ns);
@@ -183,8 +180,9 @@ void Telemetry::print_summary() {
             jitter_abs.push_back(j < 0 ? -j : j);
         }
         exec.push_back(s.exec_ns);
-        if (s.command_age_ns >= 0) age.push_back(s.command_age_ns);
+        if (s.command_age_ns >= 0 && ai_active(s.mode)) age.push_back(s.command_age_ns);
         if (s.deadline_miss) ++misses;
+        if (s.transition != TransitionReason::None) ++transitions;
         skipped += s.skipped_periods;
         const auto m = static_cast<std::size_t>(s.mode);
         if (m < 6) ++mode_cycles[m];
@@ -192,20 +190,23 @@ void Telemetry::print_summary() {
     const Stats w = compute(wake), j = compute(jitter), ja = compute(jitter_abs), e = compute(exec),
                 a = compute(age);
     const auto rx = receiver_.stats();
+    const double sec = config_.period_ns / 1e9;
 
     std::printf("cycles=%zu (%.1f s)  deadline_misses=%llu  skipped_periods=%llu  samples_dropped=%llu\n",
-                all_.size(), all_.size() * (config_.period_ns / 1e9), u(misses), u(skipped), u(ring_.dropped()));
+                all_.size(), all_.size() * sec, u(misses), u(skipped), u(ring_.dropped()));
     std::printf("wake latency (us):     min=%.1f avg=%.1f p50=%.1f p99=%.1f max=%.1f\n", us(w.min), w.avg / 1e3,
                 us(w.p50), us(w.p99), us(w.max));
     std::printf("interval jitter (us):  min=%+.1f max=%+.1f  |jitter| p50=%.1f p99=%.1f\n", us(j.min), us(j.max),
                 us(ja.p50), us(ja.p99));
     std::printf("execution time (us):   avg=%.1f p99=%.1f max=%.1f\n", e.avg / 1e3, us(e.p99), us(e.max));
     if (a.n > 0) {
-        std::printf("command age (ms):      p50=%.1f p99=%.1f max=%.1f\n", ms(a.p50), ms(a.p99), ms(a.max));
+        std::printf("command age while AI active (ms): p50=%.1f p99=%.1f max=%.1f\n", ms(a.p50), ms(a.p99),
+                    ms(a.max));
     }
-    std::printf("time in mode (s):      STARTUP=%.1f NORMAL=%.1f FALLBACK=%.1f\n",
-                mode_cycles[0] * (config_.period_ns / 1e9), mode_cycles[1] * (config_.period_ns / 1e9),
-                mode_cycles[3] * (config_.period_ns / 1e9));
+    std::printf("time in mode (s): STARTUP=%.1f NORMAL=%.1f DEGRADED=%.1f RECOVERY=%.1f FALLBACK=%.1f FAULT=%.1f"
+                "  (%llu transitions)\n",
+                mode_cycles[0] * sec, mode_cycles[1] * sec, mode_cycles[2] * sec, mode_cycles[5] * sec,
+                mode_cycles[3] * sec, mode_cycles[4] * sec, u(transitions));
     std::printf("network: rx accepted=%llu bad=%llu old=%llu resyncs=%llu errors=%llu | tx sent=%llu failures=%llu\n",
                 u(rx.accepted), u(rx.rejected_invalid), u(rx.rejected_old), u(rx.resyncs), u(rx.socket_errors),
                 u(transmitter_.sent()), u(transmitter_.failures()));
