@@ -9,7 +9,11 @@ if(WEBOTS_HOME_DIR AND EXISTS "${WEBOTS_HOME_DIR}/include/controller/cpp/webots/
     "${WEBOTS_HOME_DIR}/include/controller/cpp" "${WEBOTS_HOME_DIR}/include/controller/c")
   target_link_libraries(edgepilot_webots_bridge PRIVATE
     ${WEBOTS_CPP_CONTROLLER} ${WEBOTS_C_CONTROLLER} edgepilot_protocol edgepilot_net)
-  set_target_properties(edgepilot_webots_bridge PROPERTIES BUILD_RPATH "${WEBOTS_HOME_DIR}/lib/controller")
+  # Webots libraries are named @rpath/Contents/lib/controller/..., so the rpath
+  # must point at the Webots.app folder (the parent of WEBOTS_HOME).
+  get_filename_component(WEBOTS_APP_DIR "${WEBOTS_HOME_DIR}" DIRECTORY)
+  set_target_properties(edgepilot_webots_bridge PROPERTIES
+    BUILD_RPATH "${WEBOTS_APP_DIR};${WEBOTS_HOME_DIR}/lib/controller")
   message(STATUS "EdgePilot RT: building Webots bridge (WEBOTS_HOME=${WEBOTS_HOME_DIR})")
 else()
   message(STATUS "EdgePilot RT: WEBOTS_HOME not set - skipping the Webots bridge")
