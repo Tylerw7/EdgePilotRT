@@ -22,6 +22,14 @@ ModeDecision ModeStateMachine::update(std::int64_t age, bool new_command, bool t
     const bool have_command = age >= 0;
     const bool stale = !have_command || age > config_.stale_after_ns;
 
+    // Evidence of a healthy stream: any gap longer than healthy_gap_ns breaks
+    // the streak; each new command while the gap stays short extends it.
+    if (!have_command || age > config_.healthy_gap_ns) {
+        streak_ = 0;
+    } else if (new_command) {
+        ++streak_;
+    }
+
     // A timing overrun overrides everything: the controller cannot vouch for
     // its own outputs, so it stops until its timing has been clean for a while.
     if (timing_overrun) {
@@ -41,27 +49,28 @@ ModeDecision ModeStateMachine::update(std::int64_t age, bool new_command, bool t
             }
             return stay();
 
-        case ControllerMode::Normal:
+        case ControllerMode::Normal:  // step down immediately
             if (stale) return change(ControllerMode::Fallback, TransitionReason::CommandStale);
             if (age > config_.degraded_after_ns) return change(ControllerMode::Degraded, TransitionReason::CommandAging);
             return stay();
 
         case ControllerMode::Degraded:
             if (stale) return change(ControllerMode::Fallback, TransitionReason::CommandStale);
-            if (age <= config_.normal_below_ns) return change(ControllerMode::Normal, TransitionReason::CommandFresh);
+            if (streak_ >= config_.confirm_commands) {  // step up only on evidence
+                return change(ControllerMode::Normal, TransitionReason::CommandFresh);
+            }
             return stay();
 
         case ControllerMode::Fallback:
-            // Only a NEW, fresh command starts recovery; a stale one never does.
-            if (new_command && !stale && age <= config_.degraded_after_ns) {
-                fresh_in_a_row_ = 1;
+            if (streak_ >= config_.confirm_commands) {  // a stale or lone command never restarts motion
+                streak_ = 0;  // RECOVERY must build its own streak
                 return change(ControllerMode::Recovery, TransitionReason::CommandsResumed);
             }
             return stay();
 
         case ControllerMode::Recovery:
             if (stale) return change(ControllerMode::Fallback, TransitionReason::RecoveryInterrupted);
-            if (new_command && ++fresh_in_a_row_ >= config_.recovery_commands) {
+            if (streak_ >= config_.recovery_commands) {
                 return change(ControllerMode::Normal, TransitionReason::RecoveryComplete);
             }
             return stay();
@@ -86,9 +95,9 @@ const char* reason_name(TransitionReason reason) {
         case TransitionReason::None:                return "-";
         case TransitionReason::FirstCommand:        return "first command";
         case TransitionReason::CommandAging:        return "command aging";
-        case TransitionReason::CommandFresh:        return "commands fresh again";
+        case TransitionReason::CommandFresh:        return "healthy stream confirmed";
         case TransitionReason::CommandStale:        return "command stale";
-        case TransitionReason::CommandsResumed:     return "commands resumed";
+        case TransitionReason::CommandsResumed:     return "healthy stream resumed";
         case TransitionReason::RecoveryComplete:    return "recovery complete";
         case TransitionReason::RecoveryInterrupted: return "recovery interrupted";
         case TransitionReason::TimingOverrun:       return "control loop overran its deadline";
